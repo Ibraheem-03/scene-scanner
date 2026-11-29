@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>كاشف المشاهد</title>
+<style>
+:root{--bg:#f6f5f0;--card:#fff;--ink:#1c2420;--mute:#5b655f;--line:#e0ded5;--acc:#0f7b5f;--acc-ink:#fff;--bad:#b3261e;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141916;--card:#1d2420;--ink:#ecf1ee;--mute:#9aa7a0;--line:#2e3832;--acc:#3fc79f;--acc-ink:#0b1a14;--bad:#ff8a80;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#141916;--card:#1d2420;--ink:#ecf1ee;--mute:#9aa7a0;--line:#2e3832;--acc:#3fc79f;--acc-ink:#0b1a14;--bad:#ff8a80;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;line-height:1.7}
+main{max-width:640px;margin:0 auto;padding:1.5rem 1rem 3rem}
+h1{font-size:1.6rem;margin:.2rem 0}
+.sub{color:var(--mute);margin:0 0 1.2rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:1rem;margin-bottom:1rem}
+label{display:block;margin:.6rem 0 .2rem;font-size:.95rem}
+input,select{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:.4rem;max-width:100%}
+.row{display:flex;gap:1rem;flex-wrap:wrap}
+button{font:inherit;background:var(--acc);color:var(--acc-ink);border:0;border-radius:10px;padding:.6rem 1.2rem;margin:.8rem .4rem 0 0;cursor:pointer}
+button.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.5}
+#st{margin-top:.8rem;color:var(--mute)}
+#res{white-space:pre-wrap;direction:ltr;text-align:left;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9rem;margin:0}
+small{color:var(--mute)}
+.err{color:var(--bad)}
+</style>
+</head>
+<body>
+<main>
+<h1>كاشف المشاهد</h1>
+<p class="sub">اختر الفيديو، وبتطلعلك الأوقات اللي فيها مشاهد إباحية أو قبلات جنسية أو كلام جنسي لتقصها بنفسك. الفيديو ما بينرفع لأي مكان، وبتنقرأ منه لقطات صغيرة بس.</p>
+
+<section class="card">
+<label for="prov">مزود الذكاء الاصطناعي</label>
+<select id="prov"><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="claude">Claude</option></select>
+<label for="key">مفتاح API</label>
+<input type="password" id="key" autocomplete="off" style="width:100%" placeholder="الصق مفتاحك هنا">
+<label for="model">اسم الموديل (اختياري)</label>
+<input type="text" id="model" style="width:100%;direction:ltr" placeholder="gemini-2.5-flash">
+<label style="display:flex;gap:.4rem;align-items:center"><input type="checkbox" id="rem"> تذكر المفتاح على هذا الجهاز فقط</label>
+<small>المفتاح بيروح مباشرة من متصفحك لشركة المزود، وما بيمر على أي سيرفر ثاني.</small>
+</section>
+
+<section class="card">
+<label for="vid">ملف الفيديو</label>
+<input type="file" id="vid" accept="video/*">
+<label for="srt">ملف الترجمة (اختياري، لكشف الحكي الجنسي)</label>
+<input type="file" id="srt" accept=".srt">
+<div class="row">
+<div><label for="step">لقطة كل</label>
+<select id="step"><option value="1" selected>ثانية بثانية (الأدق)</option><option value="2">كل 2 ثانية</option><option value="3">كل 3 ثواني (أسرع)</option></select></div>
+<div><label for="start">ابدأ من الدقيقة</label><input type="number" id="start" value="0" min="0" style="width:6rem"></div>
+</div>
+<button id="go">ابدأ الفحص</button><button id="stop" class="alt" disabled>إيقاف</button>
+<div id="st" aria-live="polite"></div>
+</section>
+
+<section class="card">
+<b>الأوقات المقترح قصها</b>
+<pre id="res">لا شيء حتى الآن</pre>
+<small>الفحص بيعلّم المشاهد الجنسية الواضحة فقط وبيترك باقي الفيديو، فراجع الأوقات قبل القص. الفحص ثانية بثانية بياخذ وقت طويل للأفلام الكاملة (ممكن ساعة أو أكثر)، فاترك الصفحة مفتوحة، أو افحص الفيلم على أجزاء من خانة ابدأ من الدقيقة. الفحص بالصورة والترجمة فقط، لأن الصوت ما بيتحوّل لنص داخل المتصفح.</small>
+</section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let stopFlag = false, hits = [], failed = [], lastErr = "", batchN = 20;
+const PROV = { gemini: "gemini-2.5-flash", openai: "gpt-4o-mini", claude: "claude-haiku-5-5" };
+const keyOk = () => !!$("key").value.trim();
+$("prov").onchange = () => { $("model").placeholder = PROV[$("prov").value]; };
+try {
+  const sv = JSON.parse(localStorage.getItem("sg") || "{}");
+  if (sv.key) { $("prov").value = sv.prov; $("model").value = sv.model || ""; $("key").value = sv.key; $("rem").checked = true; }
+} catch (e) {}
+$("prov").onchange();
+
+const b64 = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result.split(",")[1]); f.readAsDataURL(b); });
+async function callAI(input, images) {
+  const prov = $("prov").value, key = $("key").value.trim(), model = $("model").value.trim() || PROV[prov];
+  const imgs = await Promise.all((images || []).map(b64));
+  const headers = { "Content-Type": "application/json" };
+  let url, body, pick;
+  const blockedErr = why => Object.assign(new Error("حجبه المزود: " + why), { code: "blocked" });
+  if (prov === "gemini") {
+    url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent";
+    headers["x-goog-api-key"] = key;
+    body = {
+      contents: [{ parts: [...imgs.map(d => ({ inline_data: { mime_type: "image/jpeg", data: d } })), { text: input }] }],
+      generationConfig: { responseMimeType: "application/json" },
+      safetySettings: ["HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_DANGEROUS_CONTENT"].map(c => ({ category: c, threshold: "BLOCK_NONE" }))
+    };
+    pick = j => { const c = j.candidates && j.candidates[0]; if (!c || !c.content || !c.content.parts) throw blockedErr((j.promptFeedback && j.promptFeedback.blockReason) || (c && c.finishReason) || ""); return c.content.parts.map(p => p.text || "").join(""); };
+  } else if (prov === "openai") {
+    url = "https://api.openai.com/v1/chat/completions";
+    headers.Authorization = "Bearer " + key;
+    body = { model, messages: [{ role: "user", content: [...imgs.map(d => ({ type: "image_url", image_url: { url: "data:image/jpeg;base64," + d } })), { type: "text", text: input }] }] };
+    pick = j => { const m = j.choices[0].message; if (!m.content) throw blockedErr(m.refusal || ""); return m.content; };
+  } else {
+    url = "https://api.anthropic.com/v1/messages";
+    headers["x-api-key"] = key; headers["anthropic-version"] = "2023-06-01"; headers["anthropic-dangerous-direct-browser-access"] = "true";
+    body = { model, max_tokens: 1500, messages: [{ role: "user", content: [...imgs.map(d => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: d } })), { type: "text", text: input }] }] };
+    pick = j => j.content.map(c => c.text || "").join("");
+  }
+  const r = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+  if (r.status === 429) throw Object.assign(new Error("rate"), { code: "rate_limited" });
+  if (!r.ok) {
+    const txt = (await r.text()).slice(0, 220);
+    if (r.status >= 500) throw new Error("HTTP " + r.status);
+    throw Object.assign(new Error("HTTP " + r.status + ": " + txt), { code: "fatal" });
+  }
+  const m = pick(await r.json()).match(/\[[\s\S]*\]/);
+  return m ? JSON.parse(m[0]) : null;
+}
+
+const p2 = n => String(n).padStart(2, "0");
+const fmt = (s, up) => { s = up ? Math.ceil(s) : Math.floor(s); return p2(s / 3600 | 0) + ":" + p2(s % 3600 / 60 | 0) + ":" + p2(s % 60); };
+const status = (t, bad) => { const e = $("st"); e.textContent = t; e.className = bad ? "err" : ""; };
+
+function render() {
+  const items = hits.map(h => [Math.max(0, h[0] - 0.5), h[1] + 0.5, h[2]]).sort((a, b) => a[0] - b[0]);
+  const m = [];
+  for (const [a, b, w] of items) {
+    if (m.length && a <= m[m.length - 1][1] + 2) { const l = m[m.length - 1]; l[1] = Math.max(l[1], b); l[2].add(w); }
+    else m.push([a, b, new Set([w])]);
+  }
+  $("res").textContent = m.length ? m.map(x => fmt(x[0]) + " - " + fmt(x[1], true)).join("\n") : "لا شيء حتى الآن";
+}
+
+const RULES = "Score sexual content from 0 to 10. Score 7-10 ONLY for: (1) pornographic or explicit content: nudity, exposed genitals, breasts or buttocks, sexual acts; (2) sexual kissing: passionate or making-out kisses that are part of a sexual scene; (3) sexual talk: explicit or clearly sexual dialogue. Score 0-3 for everything else: ordinary scenes, people talking, action, brief or affectionate kisses, hugging, normal romance, swimwear, ordinary clothing, dancing. The vast majority of a normal film scores 0. For scores of 7 or more, put a reason of 1-3 words in Arabic in why.";
+const asList = r => Array.isArray(r) ? r.filter(x => x && Number.isInteger(x.i)) : [];
+
+class Halt extends Error {}
+async function ask(input, opts) {
+  let blocked = false;
+  for (let a = 0; a < 2; a++) {
+    try {
+      const r = await callAI(input, opts && opts.images);
+      if (Array.isArray(r)) return asList(r).filter(x => +x.score >= 7);
+      lastErr = "الرد ما كان قائمة مفهومة";
+    } catch (e) {
+      const c = e && e.code;
+      if (c === "rate_limited") throw new Halt("rate_limited");
+      if (c === "fatal") throw Object.assign(new Halt("fatal"), { detail: e.message });
+      lastErr = (e && (e.message || e.code)) || "خطأ غير معروف";
+      if (c === "blocked") { blocked = true; break; }
+    }
+  }
+  return blocked ? "blocked" : null;
+}
+
+const srtTime = s => { const m = s.replace(",", ".").split(":"); return +m[0] * 3600 + +m[1] * 60 + +m[2]; };
+async function scanSrt(text) {
+  const re = /(\d+:\d+:\d+[,.]\d+)\s*-->\s*(\d+:\d+:\d+[,.]\d+)\s*\n([\s\S]*?)(?=\n\s*\n|$)/g;
+  const lines = [...text.replace(/\r/g, "").matchAll(re)].map(m => [srtTime(m[1]), srtTime(m[2]), m[3].replace(/\n/g, " ")]);
+  for (let b = 0; b < lines.length && !stopFlag; b += 80) {
+    const ch = lines.slice(b, b + 80);
+    status("فحص الترجمة... " + Math.min(b + 80, lines.length) + " / " + lines.length);
+    const res = await ask(RULES + ' Numbered dialogue lines follow. Rate EVERY line. Reply ONLY with a JSON list with one item per line, like [{"i":0,"score":0,"why":""}].\n' + ch.map((l, k) => k + ": " + l[2]).join("\n"), {});
+    if (!Array.isArray(res)) { failed.push([ch[0][0], ch[ch.length - 1][1]]); continue; }
+    res.forEach(r => { if (ch[r.i]) hits.push([ch[r.i][0], ch[r.i][1], "حكي: " + (r.why || "")]); });
+    render();
+  }
+}
+
+const seek = (v, t) => new Promise(r => { v.onseeked = () => r(); v.currentTime = t; });
+async function scanVideo(file, step, startMin) {
+  const v = document.createElement("video");
+  v.muted = true; v.preload = "auto"; v.src = URL.createObjectURL(file);
+  await new Promise((r, j) => { v.onloadedmetadata = r; v.onerror = () => j(new Error("تعذر قراءة الفيديو")); });
+  const c = document.createElement("canvas");
+  c.width = 320; c.height = Math.round(320 * v.videoHeight / v.videoWidth) || 180;
+  const ctx = c.getContext("2d"), dur = v.duration;
+  let t = startMin * 60; const pending = new Set(); let haltErr = null;
+  while (t < dur && !stopFlag) {
+    const times = [], blobs = [];
+    for (let k = 0; k < batchN && t < dur; k++, t += step) {
+      await seek(v, Math.min(t, dur - 0.1));
+      ctx.drawImage(v, 0, 0, c.width, c.height);
+      blobs.push(await new Promise(r => c.toBlob(r, "image/jpeg", 0.5)));
+      times.push(t);
+    }
+    status("فحص الصورة... " + fmt(t) + " / " + fmt(dur));
+    try {
+      const rate = async (bl, tm) => {
+        const res = await ask(RULES + " These are " + bl.length + " frames from a film, in order, numbered 0 to " + (bl.length - 1) + '. Rate EVERY frame. Reply ONLY with a JSON list with one item per frame, like [{"i":0,"score":0,"why":""},{"i":1,"score":9,"why":"..."}].', { images: bl });
+        if (Array.isArray(res)) { res.forEach(r => { if (tm[r.i] !== undefined) hits.push([tm[r.i] - step / 2, tm[r.i] + step / 2, r.why || "مشهد"]); }); return; }
+        if (bl.length > 1) { const h = bl.length >> 1; await rate(bl.slice(0, h), tm.slice(0, h)); await rate(bl.slice(h), tm.slice(h)); }
+        else if (res === "blocked") hits.push([tm[0] - step / 2, tm[0] + step / 2, "حجبه المزود"]);
+        else failed.push([tm[0], tm[0] + step]);
+      };
+      const p = rate(blobs, times).then(() => {}, e => { haltErr = haltErr || Object.assign(e, { at: times[0] }); stopFlag = true; }).finally(() => { pending.delete(p); render(); });
+      pending.add(p);
+      if (pending.size >= 3) await Promise.race(pending);
+    } catch (e) { throw e; }
+    if (haltErr) break;
+  }
+  await Promise.all(pending);
+  URL.revokeObjectURL(v.src);
+  if (haltErr) throw haltErr;
+}
+
+$("stop").onclick = () => { stopFlag = true; };
+$("go").onclick = async () => {
+  const f = $("vid").files[0];
+  if (!f) return status("اختر ملف فيديو أولاً.", true);
+  if (!keyOk()) return status("حط مفتاح API أولاً.", true);
+  try { if ($("rem").checked) localStorage.setItem("sg", JSON.stringify({ prov: $("prov").value, model: $("model").value, key: $("key").value.trim() })); else localStorage.removeItem("sg"); } catch (e) {}
+  status("جاري اختبار الاتصال بالمزود...");
+  try { await callAI("Reply with exactly: []", []); }
+  catch (e) { return status("ما اشتغل الاتصال بالمزود: " + (e.message || e.code) + " . تأكد من المفتاح واسم الموديل.", true); }
+  hits = []; failed = []; stopFlag = false; render();
+  $("go").disabled = true; $("stop").disabled = false;
+  try {
+    const s = $("srt").files[0];
+    if (s) await scanSrt(await s.text());
+    await scanVideo(f, +$("step").value, +$("start").value || 0);
+    status((stopFlag ? "تم الإيقاف. النتائج أعلاه حتى هذه النقطة." : "انتهى الفحص.") + (failed.length ? " تعذر فحص هذه الأجزاء، شوفها بنفسك أو أعد الفحص: " + failed.map(f => fmt(f[0]) + " - " + fmt(f[1])).join("، ") + (lastErr ? " (السبب: " + lastErr + ")" : "") : ""));
+  } catch (e) {
+    if (e instanceof Halt && e.message === "fatal") status("المزود رفض الطلب: " + e.detail, true);
+    else if (e instanceof Halt) status(e.message === "not_granted" ? "لازم توافق على الصلاحية لتشغيل الفحص." : "وصلنا حد الاستخدام مؤقتاً. انتظر شوي وكمّل من الدقيقة " + Math.floor((e.at || 0) / 60) + " (اكتبها في خانة البدء).", true);
+    else status(e.message || "صار خطأ.", true);
+  }
+  $("go").disabled = false; $("stop").disabled = true;
+};
+</script>
+</body>
+</html>
